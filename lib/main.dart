@@ -53,12 +53,6 @@ Future<void> main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
-  await FirebaseAppCheck.instance.activate(
-    providerWeb: kDebugMode
-        ? WebDebugProvider()
-        : ReCaptchaV3Provider('YOUR_RECAPTCHA_SITE_KEY'),
-  );
-
   runApp(const SiCilik());
 }
 

@@ -202,7 +202,7 @@ Enjoy your little one's meal! 💚
                             Text(
                               'Berikan bahan-bahan yang anda ada, '
                               'dan saya akan membantu anda mencari sesuatu yang bernutrisi '
-                              'untuk anak anda.',
+                              'untuk anak anda. [[IN PROGESS, MOCK ANSWER]]',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 color: Colors.grey.shade600,
