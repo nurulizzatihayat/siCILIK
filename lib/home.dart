@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'database.dart';
+// Reuse the Progres page's calculation so both pages always show the same HAZ.
+import 'growth.dart' show completedAgeMonths, estimateGrowthZScore;
 
 class HomeScreen extends StatefulWidget {
   final String ownerId;
@@ -37,11 +39,33 @@ class _HomeScreenState extends State<HomeScreen> {
   String? error;
   double? haz;
   int _loadRequest = 0;
+  bool _wasVisible = true;
 
   @override
   void initState() {
     super.initState();
     loadChildren(selectId: widget.initialChildId);
+  }
+
+  // MainNavigation keeps every tab alive in an IndexedStack, so this page is
+  // never rebuilt when the user returns to it. Visibility.of tells us when
+  // the tab becomes the visible one again; refresh then, quietly.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = Visibility.of(context);
+    if (visible && !_wasVisible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => refresh());
+    }
+    _wasVisible = visible;
+  }
+
+  /// Reloads data without replacing the page with a loading spinner.
+  Future<void> refresh() {
+    return loadChildren(
+      selectId: widget.initialChildId ?? selectedChild?['id']?.toString(),
+      silent: true,
+    );
   }
 
   @override
@@ -62,14 +86,16 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> loadChildren({String? selectId}) async {
+  Future<void> loadChildren({String? selectId, bool silent = false}) async {
     if (!mounted) return;
     final request = ++_loadRequest;
 
-    setState(() {
-      loading = true;
-      error = null;
-    });
+    if (!silent) {
+      setState(() {
+        loading = true;
+        error = null;
+      });
+    }
 
     try {
       final result = await repo.children(widget.ownerId);
@@ -123,7 +149,7 @@ class _HomeScreenState extends State<HomeScreen> {
             'assets/who/growth_curves.csv',
           );
 
-          calculatedHaz = calculateHaz(csv, current, height);
+          calculatedHaz = calculateHaz(csv, current, newest, height);
         }
       }
 
@@ -135,6 +161,7 @@ class _HomeScreenState extends State<HomeScreen> {
         latestMeasurement = newest;
         haz = calculatedHaz;
         loading = false;
+        error = null;
       });
       final currentId = current?['id'];
       if (widget.initialChildId == null && currentId is String) {
@@ -145,6 +172,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (!mounted || request != _loadRequest) return;
 
+      // A failed background refresh keeps the data already on screen.
+      if (silent && !loading && error == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Gagal mengemas kini data. Cuba lagi.')),
+        );
+        return;
+      }
+
       setState(() {
         error = e.toString();
         loading = false;
@@ -152,65 +187,44 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  double? calculateHaz(String csv, Map<String, Object?> child, double height) {
+  /// Height-for-age z-score for [measurement], computed exactly like the
+  /// Progres page: age in completed months on the measurement date, and the
+  /// same WHO-table interpolation (estimateGrowthZScore from growth.dart).
+  double? calculateHaz(
+    String csv,
+    Map<String, Object?> child,
+    Map<String, Object?> measurement,
+    double height,
+  ) {
     final birth = DateTime.tryParse((child['birth'] ?? '').toString());
-
     if (birth == null) return null;
 
-    final now = DateTime.now();
+    final date =
+        DateTime.tryParse((measurement['date'] ?? '').toString()) ??
+        DateTime.now();
 
-    final months = (now.year - birth.year) * 12 + now.month - birth.month;
-
-    if (months < 0 || months > 228) return null;
+    final months = completedAgeMonths(birth, date);
+    if (months == null || months > 228) return null;
 
     final sex = (child['sex'] ?? '').toString().toLowerCase();
-
     final tableSex = sex == 'boy' || sex == 'male' ? 'boys' : 'girls';
-
     final year = months <= 60 ? '2006' : '2007';
 
-    final rows = csv.split(RegExp(r'\r?\n'));
+    final rows = csv
+        .split(RegExp(r'\r?\n'))
+        .skip(1)
+        .map((line) => line.trim().split(','))
+        .where(
+          (r) =>
+              r.length >= 11 &&
+              r[0] == 'height' &&
+              r[1] == tableSex &&
+              r[2] == year,
+        )
+        .map((r) => r.skip(3).map(double.parse).toList())
+        .toList();
 
-    for (final line in rows) {
-      final r = line.split(',');
-
-      if (r.length < 11) continue;
-
-      if (r[0].trim() != 'height') continue;
-      if (r[1].trim() != tableSex) continue;
-      if (r[2].trim() != year) continue;
-
-      final month = int.tryParse(r[3].trim());
-
-      if (month != months) continue;
-
-      final sd = r
-          .sublist(4, 11)
-          .map((v) => double.tryParse(v.trim()))
-          .toList();
-
-      if (sd.any((v) => v == null)) return null;
-
-      final values = sd.cast<double>();
-
-      if (height <= values.first) {
-        return -3;
-      }
-
-      if (height >= values.last) {
-        return 3;
-      }
-
-      for (int i = 0; i < values.length - 1; i++) {
-        if (height >= values[i] && height <= values[i + 1]) {
-          final fraction = (height - values[i]) / (values[i + 1] - values[i]);
-
-          return (i - 3) + fraction;
-        }
-      }
-    }
-
-    return null;
+    return estimateGrowthZScore(rows, months, height);
   }
 
   String get ageText {
@@ -246,117 +260,17 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> openChildDialog({Map<String, Object?>? existing}) async {
-    final nameController = TextEditingController(
-      text: existing?['name']?.toString() ?? '',
-    );
-
-    DateTime? birth = existing == null
-        ? null
-        : DateTime.tryParse(existing['birth']?.toString() ?? '');
-
-    String sex = existing?['sex']?.toString() ?? 'boy';
-
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              title: Text(existing == null ? 'Tambah Anak' : 'Kemas Kini Anak'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: nameController,
-                      decoration: const InputDecoration(
-                        labelText: 'Nama anak',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.calendar_month),
-                      title: Text(
-                        birth == null
-                            ? 'Pilih tarikh lahir'
-                            : '${birth!.day}/${birth!.month}/${birth!.year}',
-                      ),
-                      onTap: () async {
-                        final picked = await showDatePicker(
-                          context: dialogContext,
-                          initialDate: birth ?? DateTime.now(),
-                          firstDate: DateTime(2000),
-                          lastDate: DateTime.now(),
-                        );
-
-                        if (picked != null) {
-                          setDialogState(() {
-                            birth = picked;
-                          });
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: sex,
-                      decoration: const InputDecoration(
-                        labelText: 'Jantina',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: 'boy', child: Text('Lelaki')),
-                        DropdownMenuItem(value: 'girl', child: Text('Perempuan')),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) {
-                          setDialogState(() {
-                            sex = value;
-                          });
-                        }
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('Batal'),
-                ),
-                ElevatedButton(
-                  onPressed: () {
-                    if (nameController.text.trim().isEmpty || birth == null) {
-                      ScaffoldMessenger.of(dialogContext).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Sila masukkan nama dan tarikh lahir.',
-                          ),
-                        ),
-                      );
-                      return;
-                    }
-
-                    Navigator.pop(dialogContext, {
-                      'name': nameController.text.trim(),
-                      'birth':
-                          '${birth!.year}-${birth!.month.toString().padLeft(2, '0')}-${birth!.day.toString().padLeft(2, '0')}',
-                      'sex': sex,
-                    });
-                  },
-                  child: Text(existing == null ? 'Tambah' : 'Simpan'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (_) => _ChildFormDialog(existing: existing),
     );
 
-    nameController.dispose();
-
     if (result == null || !mounted) return;
+
+    if (existing != null && result['delete'] == true) {
+      await deleteChild(existing);
+      return;
+    }
 
     setState(() => saving = true);
 
@@ -385,8 +299,70 @@ class _HomeScreenState extends State<HomeScreen> {
       debugPrint('Child save failed: $e');
 
       if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal menyimpan maklumat anak: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => saving = false);
+      }
+    }
+  }
+
+  Future<void> deleteChild(Map<String, Object?> child) async {
+    final id = child['id'].toString();
+    final name = child['name']?.toString() ?? 'anak ini';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Padam $name?'),
+        content: const Text(
+          'Profil anak dan semua rekod ukuran akan dipadam secara kekal. '
+          'Tindakan ini tidak boleh dibatalkan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Padam'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => saving = true);
+
+    try {
+      await repo.deleteChild(widget.ownerId, id);
+      if (!mounted) return;
+
+      // Move the shared selection to another child so the other pages
+      // don't keep pointing at the deleted one.
+      final remaining = children.where((c) => c['id'] != id).toList();
+      if (remaining.isNotEmpty) {
+        _selectChild(remaining.first['id'].toString());
+      } else {
+        await loadChildren();
+      }
+
+      if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Gagal menyimpan maklumat anak: $e')));
+            .showSnackBar(SnackBar(content: Text('$name telah dipadam.')));
+      }
+    } catch (e) {
+      debugPrint('Child delete failed: $e');
+
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Gagal memadam anak: $e')));
       }
     } finally {
       if (mounted) {
@@ -487,197 +463,208 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                       )
-                    : SingleChildScrollView(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (children.isNotEmpty) ...[
-                              const Text(
-                                'Pilih Anak',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 16,
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: children.map((c) {
-                                  final selected =
-                                      c['id'] == selectedChild?['id'];
-
-                                  return ChoiceChip(
-                                    label: Text(
-                                      c['name']?.toString() ?? 'Anak',
-                                    ),
-                                    selected: selected,
-                                    onSelected: (_) => _selectChild(c['id'].toString()),
-                                  );
-                                }).toList(),
-                              ),
-                              const SizedBox(height: 16),
-                              ProfileCard(
-                                name: selectedChild?['name']?.toString() ?? '',
-                                age: ageText,
-                                gender: switch (selectedChild?['sex']?.toString()) {
-                                  'boy' => 'Lelaki',
-                                  'girl' => 'Perempuan',
-                                  final s => s ?? '',
-                                },
-                                onEditPressed: () {
-                                  openChildDialog(existing: selectedChild);
-                                },
-                              ),
-                            ] else ...[
-                              const Center(
-                                child: Padding(
-                                  padding: EdgeInsets.all(20),
-                                  child: Text(
-                                    'Anda belum menambah anak.',
-                                    style: TextStyle(fontSize: 16),
+                    : RefreshIndicator(
+                        onRefresh: refresh,
+                        child: SingleChildScrollView(
+                          // Always scrollable so pull-to-refresh also works
+                          // when the content is shorter than the screen.
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (children.isNotEmpty) ...[
+                                const Text(
+                                  'Pilih Anak',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
                                   ),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: children.map((c) {
+                                    final selected =
+                                        c['id'] == selectedChild?['id'];
 
-                            const SizedBox(height: 16),
-                            addChildCard(),
+                                    return ChoiceChip(
+                                      label: Text(
+                                        c['name']?.toString() ?? 'Anak',
+                                      ),
+                                      selected: selected,
+                                      onSelected: (_) =>
+                                          _selectChild(c['id'].toString()),
+                                    );
+                                  }).toList(),
+                                ),
+                                const SizedBox(height: 16),
+                                ProfileCard(
+                                  name:
+                                      selectedChild?['name']?.toString() ?? '',
+                                  age: ageText,
+                                  gender: switch (selectedChild?['sex']
+                                      ?.toString()) {
+                                    'boy' => 'Lelaki',
+                                    'girl' => 'Perempuan',
+                                    final s => s ?? '',
+                                  },
+                                  onEditPressed: () {
+                                    openChildDialog(existing: selectedChild);
+                                  },
+                                ),
+                              ] else ...[
+                                const Center(
+                                  child: Padding(
+                                    padding: EdgeInsets.all(20),
+                                    child: Text(
+                                      'Anda belum menambah anak.',
+                                      style: TextStyle(fontSize: 16),
+                                    ),
+                                  ),
+                                ),
+                              ],
 
-                            if (selectedChild != null) ...[
-                              const SizedBox(height: 24),
-                              IntrinsicHeight(
-                                child: Row(
+                              const SizedBox(height: 16),
+                              addChildCard(),
+
+                              if (selectedChild != null) ...[
+                                const SizedBox(height: 24),
+                                IntrinsicHeight(
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: MeasurementTile(
+                                          label: 'Tinggi',
+                                          value:
+                                              latestMeasurement?['height'] ==
+                                                  null
+                                              ? '--'
+                                              : '${(latestMeasurement!['height'] as num).toStringAsFixed(1)} cm',
+                                          subtitle: 'Terkini',
+                                        ),
+                                      ),
+                                      const VerticalDivider(width: 1),
+                                      Expanded(
+                                        child: MeasurementTile(
+                                          label: 'Berat',
+                                          value:
+                                              latestMeasurement?['weight'] ==
+                                                  null
+                                              ? '--'
+                                              : '${(latestMeasurement!['weight'] as num).toStringAsFixed(1)} kg',
+                                          subtitle: 'Terkini',
+                                        ),
+                                      ),
+                                      const VerticalDivider(width: 1),
+                                      Expanded(
+                                        child: MeasurementTile(
+                                          label: 'BMI',
+                                          value:
+                                              latestMeasurement?['height'] ==
+                                                      null ||
+                                                  latestMeasurement?['weight'] ==
+                                                      null
+                                              ? '--'
+                                              : ((latestMeasurement!['weight']
+                                                                as num)
+                                                            .toDouble() /
+                                                        (((latestMeasurement!['height']
+                                                                        as num)
+                                                                    .toDouble() /
+                                                                100) *
+                                                            ((latestMeasurement!['height']
+                                                                        as num)
+                                                                    .toDouble() /
+                                                                100)))
+                                                    .toStringAsFixed(1),
+                                          subtitle: 'Dikira',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 24),
+                                const Text(
+                                  'Status Tumbesaran (Tinggi Mengikut Umur)',
+                                  style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                if (haz != null)
+                                  GrowthStatusCard(
+                                    title: growthStatus.title,
+                                    zScoreText:
+                                        'Skor-Z Tinggi Mengikut Umur (HAZ): ${haz!.toStringAsFixed(2)}',
+                                    rangeText: growthStatus.rangeText,
+                                    color: growthStatus.color,
+                                  )
+                                else
+                                  const Text(
+                                    'Status tumbesaran tidak tersedia. Sila semak tarikh lahir, ukuran dan data tumbesaran WHO.',
+                                    style: TextStyle(color: Colors.black54),
+                                  ),
+                                const SizedBox(height: 12),
+                                const RecommendedActionCard(
+                                  message: 'Sediakan makanan berkhasiat dan pantau tumbesaran secara berkala. Dapatkan nasihat profesional kesihatan untuk penilaian lanjut.',
+                                ),
+                                const SizedBox(height: 20),
+                                const HomeCarousel(
+                                  images: [
+                                    'assets/carousel/Tip Bantut.png',
+                                    'assets/carousel/Tip KZM.png',
+                                    'assets/carousel/Keperluan Tidur_.png',
+                                    'assets/carousel/Keperluan Aktiviti Fizikal.png',
+                                  ],
+                                ),
+                                const SizedBox(height: 20),
+                                GridView.count(
+                                  crossAxisCount: 2,
+                                  childAspectRatio: 1.6,
+                                  shrinkWrap: true,
+                                  physics: const NeverScrollableScrollPhysics(),
+                                  mainAxisSpacing: 12,
+                                  crossAxisSpacing: 12,
                                   children: [
-                                    Expanded(
-                                      child: MeasurementTile(
-                                        label: 'Tinggi',
-                                        value:
-                                            latestMeasurement?['height'] == null
-                                            ? '--'
-                                            : '${(latestMeasurement!['height'] as num).toStringAsFixed(1)} cm',
-                                        subtitle: 'Terkini',
-                                      ),
+                                    QuickActionButton(
+                                      label: 'Carta Tumbesaran',
+                                      icon: Icons.bar_chart,
+                                      color: const Color(0xFF1E88E5),
+                                      onTap: () => widget.onNavigate(1),
                                     ),
-                                    const VerticalDivider(width: 1),
-                                    Expanded(
-                                      child: MeasurementTile(
-                                        label: 'Berat',
-                                        value:
-                                            latestMeasurement?['weight'] == null
-                                            ? '--'
-                                            : '${(latestMeasurement!['weight'] as num).toStringAsFixed(1)} kg',
-                                        subtitle: 'Terkini',
-                                      ),
+                                    QuickActionButton(
+                                      label: 'Pelan Makanan',
+                                      icon: Icons.restaurant,
+                                      color: const Color(0xFF2EA862),
+                                      onTap: () => widget.onNavigate(2),
                                     ),
-                                    const VerticalDivider(width: 1),
-                                    Expanded(
-                                      child: MeasurementTile(
-                                        label: 'BMI',
-                                        value:
-                                            latestMeasurement?['height'] ==
-                                                    null ||
-                                                latestMeasurement?['weight'] ==
-                                                    null
-                                            ? '--'
-                                            : ((latestMeasurement!['weight']
-                                                              as num)
-                                                          .toDouble() /
-                                                      (((latestMeasurement!['height']
-                                                                      as num)
-                                                                  .toDouble() /
-                                                              100) *
-                                                          ((latestMeasurement!['height']
-                                                                      as num)
-                                                                  .toDouble() /
-                                                              100)))
-                                                  .toStringAsFixed(1),
-                                        subtitle: 'Dikira',
-                                      ),
+                                    QuickActionButton(
+                                      label: 'Resipi Sihat',
+                                      icon: Icons.menu_book,
+                                      color: const Color(0xFF7E57C2),
+                                      onTap: () => widget.onNavigate(3),
+                                    ),
+                                    QuickActionButton(
+                                      label: 'Tetapan',
+                                      icon: Icons.settings,
+                                      color: const Color(0xFF607D8B),
+                                      onTap: () => widget.onNavigate(4),
                                     ),
                                   ],
                                 ),
-                              ),
-                              const SizedBox(height: 24),
-                              const Text(
-                                'Status Tumbesaran (Tinggi Mengikut Umur)',
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
+                              ],
+                              if (saving)
+                                const Padding(
+                                  padding: EdgeInsets.all(12),
+                                  child: Center(
+                                    child: CircularProgressIndicator(),
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 12),
-                              if (haz != null)
-                                GrowthStatusCard(
-                                  title: growthStatus.title,
-                                  zScoreText:
-                                      'Skor-Z Tinggi Mengikut Umur (HAZ): ${haz!.toStringAsFixed(1)}',
-                                  rangeText: growthStatus.rangeText,
-                                  color: growthStatus.color,
-                                )
-                              else
-                                const Text(
-                                  'Status tumbesaran tidak tersedia. Sila semak tarikh lahir, ukuran dan data tumbesaran WHO.',
-                                  style: TextStyle(color: Colors.black54),
-                                ),
-                              const SizedBox(height: 12),
-                              const RecommendedActionCard(
-                                message: 'Sediakan makanan berkhasiat dan pantau tumbesaran secara berkala. Dapatkan nasihat profesional kesihatan untuk penilaian lanjut.',
-                              ),
-                              const SizedBox(height: 20),
-                              const HomeCarousel(
-                                images: [
-                                  'assets/carousel/Tip Bantut.png',
-                                  'assets/carousel/Tip KZM.png',
-                                  'assets/carousel/Keperluan Tidur_.png',
-                                  'assets/carousel/Keperluan Aktiviti Fizikal.png',
-                                ],
-                              ),
-                              const SizedBox(height: 20),
-                              GridView.count(
-                                crossAxisCount: 2,
-                                childAspectRatio: 1.6,
-                                shrinkWrap: true,
-                                physics: const NeverScrollableScrollPhysics(),
-                                mainAxisSpacing: 12,
-                                crossAxisSpacing: 12,
-                                children: [
-                                  QuickActionButton(
-                                    label: 'Carta Tumbesaran',
-                                    icon: Icons.bar_chart,
-                                    color: const Color(0xFF1E88E5),
-                                    onTap: () => widget.onNavigate(1),
-                                  ),
-                                  QuickActionButton(
-                                    label: 'Pelan Makanan',
-                                    icon: Icons.restaurant,
-                                    color: const Color(0xFF2EA862),
-                                    onTap: () => widget.onNavigate(2),
-                                  ),
-                                  QuickActionButton(
-                                    label: 'Resipi Sihat',
-                                    icon: Icons.menu_book,
-                                    color: const Color(0xFF7E57C2),
-                                    onTap: () => widget.onNavigate(3),
-                                  ),
-                                  QuickActionButton(
-                                    label: 'Tetapan',
-                                    icon: Icons.settings,
-                                    color: const Color(0xFF607D8B),
-                                    onTap: () => widget.onNavigate(4),
-                                  ),
-                                ],
-                              ),
                             ],
-                            if (saving)
-                              const Padding(
-                                padding: EdgeInsets.all(12),
-                                child: Center(
-                                  child: CircularProgressIndicator(),
-                                ),
-                              ),
-                          ],
+                          ),
                         ),
                       ),
               ),
@@ -739,11 +726,7 @@ enum GrowthStatus {
     'Dalam julat normal (HAZ ≥ -2 SD)',
     Color(0xFF2E9E5B),
   ),
-  stunting(
-    'Bantut Dikesan',
-    'Bawah -2 SD (julat bantut)',
-    Color(0xFFD32F2F),
-  ),
+  stunting('Bantut Dikesan', 'Bawah -2 SD (julat bantut)', Color(0xFFD32F2F)),
   severeStunting(
     'Bantut Teruk Dikesan',
     'Bawah -3 SD (julat bantut teruk)',
@@ -1166,13 +1149,142 @@ class _HomeCarouselState extends State<HomeCarousel> {
                 width: i == _page ? 20 : 8,
                 height: 8,
                 decoration: BoxDecoration(
-                  color: i == _page
-                      ? const Color(0xFF1E88E5)
-                      : Colors.black26,
+                  color: i == _page ? const Color(0xFF1E88E5) : Colors.black26,
                   borderRadius: BorderRadius.circular(4),
                 ),
               ),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Add/edit child form. It owns its TextEditingController so the controller
+/// is only disposed once the dialog has fully closed (disposing it while the
+/// close animation runs crashes when the keyboard is still open).
+class _ChildFormDialog extends StatefulWidget {
+  final Map<String, Object?>? existing;
+
+  const _ChildFormDialog({this.existing});
+
+  @override
+  State<_ChildFormDialog> createState() => _ChildFormDialogState();
+}
+
+class _ChildFormDialogState extends State<_ChildFormDialog> {
+  late final TextEditingController nameController;
+  DateTime? birth;
+  late String sex;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    nameController = TextEditingController(
+      text: existing?['name']?.toString() ?? '',
+    );
+    birth = existing == null
+        ? null
+        : DateTime.tryParse(existing['birth']?.toString() ?? '');
+    sex = existing?['sex']?.toString() ?? 'boy';
+  }
+
+  @override
+  void dispose() {
+    nameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isNew = widget.existing == null;
+
+    return AlertDialog(
+      title: Text(isNew ? 'Tambah Anak' : 'Kemas Kini Anak'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameController,
+              decoration: const InputDecoration(
+                labelText: 'Nama anak',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.calendar_month),
+              title: Text(
+                birth == null
+                    ? 'Pilih tarikh lahir'
+                    : '${birth!.day}/${birth!.month}/${birth!.year}',
+              ),
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: birth ?? DateTime.now(),
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime.now(),
+                );
+
+                if (picked != null && mounted) {
+                  setState(() => birth = picked);
+                }
+              },
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: sex,
+              decoration: const InputDecoration(
+                labelText: 'Jantina',
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                DropdownMenuItem(value: 'boy', child: Text('Lelaki')),
+                DropdownMenuItem(value: 'girl', child: Text('Perempuan')),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => sex = value);
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        if (!isNew)
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            onPressed: () => Navigator.pop(context, {'delete': true}),
+            child: const Text('Padam'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            if (nameController.text.trim().isEmpty || birth == null) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Sila masukkan nama dan tarikh lahir.'),
+                ),
+              );
+              return;
+            }
+
+            Navigator.pop(context, {
+              'name': nameController.text.trim(),
+              'birth':
+                  '${birth!.year}-${birth!.month.toString().padLeft(2, '0')}-${birth!.day.toString().padLeft(2, '0')}',
+              'sex': sex,
+            });
+          },
+          child: Text(isNew ? 'Tambah' : 'Simpan'),
         ),
       ],
     );
