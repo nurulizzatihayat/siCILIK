@@ -88,8 +88,8 @@ class AuthGate extends StatelessWidget {
                 children: [
                   Image.asset(
                     'assets/sicilik-logo.png',
-                    width: 160,
-                    height: 160,
+                    width: 20,
+                    height: 20,
                   ),
                   const SizedBox(height: 20),
                   const CircularProgressIndicator(
