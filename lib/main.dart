@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_app_check/firebase_app_check.dart';
+import 'package:flutter/foundation.dart';
 
 import 'firebase_options.dart';
 
@@ -11,6 +13,7 @@ import 'nutrition.dart';
 import 'recipe.dart';
 import 'growth.dart';
 import 'home.dart';
+import 'chatbot.dart';
 
 // Shared neutral colours
 const Color appBackground = Color(0xFFFAFAFC);
@@ -45,7 +48,17 @@ const Color moreGreyLight = Color(0xFFF0F0F3);
 const Color moreCharcoalDark = Color(0xFF292A30);
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+
+  await FirebaseAppCheck.instance.activate(
+    providerWeb: kDebugMode
+        ? WebDebugProvider()
+        : ReCaptchaV3Provider('YOUR_RECAPTCHA_SITE_KEY'),
+  );
+
   runApp(const SiCilik());
 }
 
@@ -226,6 +239,32 @@ class _MainNavigationState extends State<MainNavigation> {
       backgroundColor: const Color(0xFFF8FAFD),
 
       body: IndexedStack(index: selectedIndex, children: pages),
+
+      floatingActionButton: FloatingActionButton(
+        heroTag: 'growwell_ai_button',
+          backgroundColor: Colors.white,
+          elevation: 4,
+          shape: const CircleBorder(),
+          onPressed: () {
+            showModalBottomSheet(
+              context: context,
+              isScrollControlled: true,
+              backgroundColor: Colors.transparent,
+              barrierColor: Colors.black54,
+              useSafeArea: true,
+              builder: (context) => const AIChatbotPage(),
+            );
+          },
+          child: ClipOval(
+            child: Image.asset(
+              'assets/sicilik-logo.png',
+              width: 56,
+              height: 56,
+              fit: BoxFit.cover,
+            ),
+          ),
+        ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
 
       bottomNavigationBar: NavigationBarTheme(
         data: NavigationBarThemeData(

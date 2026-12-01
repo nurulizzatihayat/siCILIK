@@ -396,35 +396,54 @@ class _SettingState extends State<Setting> {
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: settingBorder),
       ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        leading: Icon(icon, color: settingCharcoal),
-        title: Text(
-          title,
-          style: const TextStyle(
-            color: settingDark,
-            fontWeight: FontWeight.w600,
-            fontSize: 14,
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 6,
           ),
+          leading: Icon(icon, color: settingCharcoal),
+          title: Text(
+            title,
+            style: const TextStyle(
+              color: settingDark,
+              fontWeight: FontWeight.w600,
+              fontSize: 14,
+            ),
+          ),
+          subtitle: Text(
+            subtitle,
+            style: const TextStyle(
+              color: settingMuted,
+              fontSize: 12,
+            ),
+          ),
+          trailing: const Icon(
+            Icons.chevron_right_rounded,
+            color: settingMuted,
+          ),
+          onTap: onTap,
         ),
-        subtitle: Text(
-          subtitle,
-          style: const TextStyle(color: settingMuted, fontSize: 12),
-        ),
-        trailing: const Icon(Icons.chevron_right_rounded, color: settingMuted),
-        onTap: onTap,
       ),
     );
   }
 
   Widget _buildContactTile({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required VoidCallback onTap,
-  }) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+  required IconData icon,
+  required String title,
+  required String subtitle,
+  required VoidCallback onTap,
+}) {
+  return Material(
+    color: Colors.transparent,
+    child: ListTile(
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: 16,
+        vertical: 6,
+      ),
       leading: Icon(icon, color: settingCharcoal),
       title: Text(
         title,
@@ -436,10 +455,17 @@ class _SettingState extends State<Setting> {
       ),
       subtitle: Text(
         subtitle,
-        style: const TextStyle(color: settingMuted, fontSize: 12),
+        style: const TextStyle(
+          color: settingMuted,
+          fontSize: 12,
+        ),
       ),
-      trailing: const Icon(Icons.chevron_right_rounded, color: settingMuted),
+      trailing: const Icon(
+        Icons.chevron_right_rounded,
+        color: settingMuted,
+      ),
       onTap: onTap,
-    );
-  }
+    ),
+  );
+}
 }

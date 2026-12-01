@@ -1893,10 +1893,13 @@ class _NutritionDayState extends State<_NutritionDay> {
               child: Column(
                 children: [
                   for (final group in grouped.entries) ...[
-                    ListTile(
-                      title: Text(
-                        group.key,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
+                    Material(
+                      color: Colors.transparent,
+                      child: ListTile(
+                        title: Text(
+                          group.key,
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
                       ),
                     ),
                     for (final item in group.value.entries)
