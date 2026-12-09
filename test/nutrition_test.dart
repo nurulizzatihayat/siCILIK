@@ -284,6 +284,12 @@ void main() {
 
       await select('older');
       await tester.pumpAndSettle();
+      expect(find.text('Bubur nasi ayam dan bayam'), findsNothing);
+      expect(find.text('Pengambilan Nutrien'), findsNothing);
+      await tester.tap(find.byType(DropdownButton<int>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('6–8 bulan').last);
+      await tester.pumpAndSettle();
       expect(find.text('Bubur nasi ayam dan bayam'), findsOneWidget);
       expect(find.text('½ cawan atau 1 senduk bubur nasi pekat'), findsWidgets);
       expect(find.text('Bayi bawah 6 bulan'), findsNothing);
@@ -308,6 +314,21 @@ void main() {
       await tester.tap(breakfast);
       await tester.pumpAndSettle();
       expect(tester.widget<Checkbox>(checkbox()).value, isFalse);
+      for (final (age, expectedEnergy) in [
+        ('6–8 bulan', '7.55 kcal'),
+        ('9–11 bulan', '7.55 kcal'),
+        ('1–3 tahun', '170.16 kcal'),
+      ]) {
+        await tester.tap(find.byType(DropdownButton<int>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(age).last);
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(checkbox().hitTestable(), -120);
+        await tester.tap(checkbox());
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(find.text('Pengambilan Nutrien'), 200);
+        expect(find.text(expectedEnergy), findsOneWidget);
+      }
       await tester.tap(find.byType(DropdownButton<int>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('4–6 tahun').last);
@@ -324,7 +345,34 @@ void main() {
       await tester.scrollUntilVisible(find.text('Pengambilan Nutrien'), 200);
       await tester.pumpAndSettle();
       expect(find.text('Berdasarkan 1 catatan pengambilan.'), findsOneWidget);
-      expect(find.text('Data tidak lengkap'), findsNWidgets(4));
+      expect(find.text('300.15 kcal'), findsOneWidget);
+      expect(find.text('13.86 g'), findsOneWidget);
+      expect(find.text('316.59 mg'), findsOneWidget);
+      expect(find.text('1.51 mg'), findsOneWidget);
+      expect(find.text('Data tidak lengkap'), findsNothing);
+      final lunch = find.byTooltip('Makan tengah hari selesai');
+      final lunchCheckbox = find.descendant(
+        of: lunch,
+        matching: find.byType(Checkbox),
+      );
+      await tester.scrollUntilVisible(lunchCheckbox.hitTestable(), -120);
+      await tester.tap(lunchCheckbox);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Pengambilan Nutrien'), 200);
+      expect(find.text('488.06 kcal'), findsOneWidget);
+      expect(find.text('Data tidak lengkap'), findsNothing);
+      expect(find.text('Tiada sasaran'), findsNothing);
+      await tester.scrollUntilVisible(checkbox().hitTestable(), -120);
+      await tester.tap(checkbox());
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Pengambilan Nutrien'), 200);
+      expect(find.text('187.91 kcal'), findsOneWidget);
+      await tester.scrollUntilVisible(lunchCheckbox.hitTestable(), -120);
+      await tester.tap(lunchCheckbox);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Pengambilan Nutrien'), 200);
+      expect(find.text('187.91 kcal'), findsNothing);
+      expect(find.text('Belum ada rekod pengambilan.'), findsOneWidget);
       expect(repo.records, isEmpty);
       await tester.tap(find.text('Senarai Belian'));
       await tester.pumpAndSettle();
@@ -403,7 +451,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Kalori harian'), findsNothing);
-      expect(find.text('200 kcal bagi hidangan ini'), findsOneWidget);
+      expect(find.text('200 kcal bagi hidangan ini'), findsNothing);
       await tester.scrollUntilVisible(find.text('Pengambilan Nutrien'), 160);
       await tester.pumpAndSettle();
       Recipe candidate(
@@ -456,7 +504,7 @@ void main() {
       expect(find.text('5 g'), findsOneWidget);
       expect(find.text('Sasaran 600 kcal'), findsOneWidget);
       expect(find.text('16.67%'), findsOneWidget);
-      expect(find.text('Data tidak lengkap'), findsNWidgets(2));
+      expect(find.text('Data tidak lengkap'), findsNothing);
       final recipePicker = find.byType(DropdownButton<String>);
       await tester.ensureVisible(recipePicker);
       await tester.pumpAndSettle();
@@ -555,6 +603,9 @@ void main() {
       repo.updates.add(children);
       await tester.pumpAndSettle();
       expect(find.text('Contoh Menu Mengikut Umur'), findsNothing);
+      expect(find.text('Pengambilan Nutrien'), findsNothing);
+      await tap(find.byType(DropdownButton<int>));
+      await tap(find.text('4–6 tahun').last);
       expect(
         find.text('Roti mentega, telur hancur, salad dan susu penuh krim'),
         findsOneWidget,
@@ -562,14 +613,17 @@ void main() {
       final photo =
           tester.widget<Image>(find.byType(Image).first).image as AssetImage;
       expect(photo.assetName, 'assets/nutrition_meals/meal-4-1.jpg');
-      await tester.drag(find.byType(ListView), const Offset(0, -2000));
+      await tester.scrollUntilVisible(
+        find.text('Lihat ilustrasi dan sukatan asal'),
+        200,
+      );
       await tester.pumpAndSettle();
       expect(find.text('Butiran pemakanan'), findsNothing);
       expect(
         find.textContaining('Tiada pelan makanan daripada doktor'),
         findsNothing,
       );
-      expect(find.text('Lihat ilustrasi dan sukatan asal'), findsNothing);
+      expect(find.text('Lihat ilustrasi dan sukatan asal'), findsOneWidget);
       await tap(find.text('Senarai Belian'));
       expect(find.text('Bahan menu rujukan KKM · 4–6 tahun'), findsOneWidget);
       expect(find.text('Susu penuh krim'), findsOneWidget);
@@ -623,7 +677,7 @@ void main() {
     expect(find.text('Sup ikan'), findsOneWidget);
     expect(
       find.text('Anggaran resipi: 110–120 kcal bagi 1 mangkuk'),
-      findsOneWidget,
+      findsNothing,
     );
     await tester.tap(find.byTooltip('Sarapan selesai'));
     await tester.pumpAndSettle();
