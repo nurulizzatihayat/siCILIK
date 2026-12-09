@@ -79,6 +79,7 @@ flutter:
     - assets/recipe/Perbezaan Harga Nuget.png
     - assets/recipe/Perbezaan Harga Sosej.png
     - assets/sicilik-logo.png
+    - assets/carousel/
     - assets/nutrition_reference/
     - assets/nutrition_meals/
   #   - images/a_dot_ham.jpeg
